@@ -11,6 +11,7 @@ from backend.classify.llm import (
     PRICES,
     SYSTEM_PROMPT,
     LlmClassifier,
+    ModelAccessError,
     SpendCapReached,
     render_prompt,
     worst_case_cost,
@@ -286,3 +287,166 @@ def test_a_record_for_the_model_is_the_same_evidence_a_person_labels(make_record
     prompt = render_prompt(record)
     assert "login attempts: 3 (1 succeeded)" in prompt and "usernames tried: root" in prompt
     assert "Ireland" not in prompt and "Macroom" not in prompt
+
+
+class FakeStatusError(FakeApiError):
+    def __init__(self, status_code):
+        super().__init__(f"status {status_code}")
+        self.status_code = status_code
+
+
+def test_the_estimate_counts_repeated_evidence_once(make_record):
+    chosen = classifier(FakeClient(answer()))
+    same = [make_record(event_id=f"evt_{n}", login_attempts=2) for n in range(3)]
+    calls, worst = chosen.estimate(same)
+    assert calls == 1
+    assert worst == pytest.approx(worst_case_cost(render_prompt(same[0]), "claude-opus-5-5"))
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_a_refused_key_or_unknown_model_stops_the_run_instead_of_abstaining(make_record, status):
+    chosen = classifier(FakeClient(FakeStatusError(status)))
+    with pytest.raises(ModelAccessError, match="ANTHROPIC_API_KEY"):
+        chosen.classify(make_record())
+
+
+def test_other_api_errors_still_abstain(make_record):
+    assert classifier(FakeClient(FakeStatusError(529))).classify(make_record()).label == ABSTAIN
+
+
+def test_a_missing_key_is_named_and_any_other_type_error_is_not_hidden(make_record):
+    missing = TypeError("Could not resolve authentication method. Expected api_key to be set.")
+    with pytest.raises(ModelAccessError, match="Set ANTHROPIC_API_KEY"):
+        classifier(FakeClient(missing)).classify(make_record())
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        classifier(FakeClient(TypeError("unexpected keyword argument"))).classify(make_record())
+
+
+def write_sessions(path, make_record, count=1):
+    path.write_text(
+        "\n".join(
+            make_record(event_id=f"evt_{n:06d}", login_attempts=n).model_dump_json()
+            for n in range(1, count + 1)
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_a_run_with_no_key_prints_what_to_do_keeps_the_rules_and_exits_1(
+    make_record, tmp_path, monkeypatch, capsys
+):
+    write_sessions(tmp_path / "sessions.jsonl", make_record)
+    client = FakeClient(TypeError("Could not resolve authentication method."))
+    fake_package = SimpleNamespace(Anthropic=lambda **kwargs: client, APIError=FakeApiError)
+    monkeypatch.setitem(sys.modules, "anthropic", fake_package)
+    out = tmp_path / "verdicts.jsonl"
+    argv = [
+        "classify",
+        "--sessions",
+        str(tmp_path / "sessions.jsonl"),
+        "--llm",
+        "--limit",
+        "1",
+        "--out",
+        str(out),
+        "--cache",
+        str(tmp_path / "cache.jsonl"),
+    ]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert classify_sessions.main() == 1
+    assert "ANTHROPIC_API_KEY" in capsys.readouterr().err
+    assert out.exists()
+
+
+@pytest.mark.parametrize("extra", [["--limit", "0"], ["--limit", "-5"], ["--model", "nope"]])
+def test_a_bad_limit_or_model_is_refused_by_the_argument_parser(
+    tmp_path, monkeypatch, capsys, extra
+):
+    argv = ["classify", "--sessions", str(tmp_path / "s.jsonl"), "--dry-run", *extra]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as stopped:
+        classify_sessions.main()
+    assert stopped.value.code == 2
+    assert "usage" in capsys.readouterr().err.lower()
+
+
+def test_enrich_flags_go_together_and_never_point_at_the_same_file(
+    make_record, tmp_path, monkeypatch, capsys
+):
+    write_sessions(tmp_path / "sessions.jsonl", make_record)
+    replay = tmp_path / "replay.jsonl"
+    replay.write_text("keep me\n", encoding="utf-8")
+    base = [
+        "classify",
+        "--sessions",
+        str(tmp_path / "sessions.jsonl"),
+        "--out",
+        str(tmp_path / "verdicts.jsonl"),
+    ]
+    monkeypatch.setattr(sys, "argv", [*base, "--enrich-replay", str(replay)])
+    assert classify_sessions.main() == 1
+    assert "go together" in capsys.readouterr().err
+    monkeypatch.setattr(
+        sys, "argv", [*base, "--enrich-replay", str(replay), "--enriched-out", str(replay)]
+    )
+    assert classify_sessions.main() == 1
+    assert "different file" in capsys.readouterr().err
+    assert replay.read_text(encoding="utf-8") == "keep me\n"
+
+
+def test_a_cache_line_cut_short_does_not_swallow_the_next_answer(make_record, tmp_path):
+    cache = tmp_path / "cache.jsonl"
+    cache.write_text('{"key": "abc", "verd', encoding="utf-8")
+    first, second = make_record(login_attempts=1), make_record(login_attempts=2)
+    chosen = classifier(FakeClient(answer(), answer("scan_probe")), cache_path=cache)
+    chosen.classify(first)
+    chosen.classify(second)
+    later = classifier(FakeClient(), cache_path=cache)
+    assert later.classify(first).label == "credential_guessing"
+    assert later.classify(second).label == "scan_probe"
+    assert later.calls == 0
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "0", "-1", "free"])
+def test_a_spend_cap_that_is_not_a_positive_number_is_refused(tmp_path, monkeypatch, capsys, bad):
+    argv = ["classify", "--sessions", str(tmp_path / "s.jsonl"), "--max-spend", bad]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as stopped:
+        classify_sessions.main()
+    assert stopped.value.code == 2
+
+
+def test_after_the_cap_stops_new_calls_the_cached_sessions_are_still_answered(
+    make_record, tmp_path, monkeypatch, capsys
+):
+    records = [make_record(event_id=f"evt_{n}", login_attempts=n) for n in (1, 2, 3)]
+    (tmp_path / "sessions.jsonl").write_text(
+        "\n".join(r.model_dump_json() for r in records), encoding="utf-8"
+    )
+    cache = tmp_path / "cache.jsonl"
+    classifier(FakeClient(answer()), cache_path=cache).classify(records[2])
+    fake_package = SimpleNamespace(Anthropic=lambda **kwargs: FakeClient(), APIError=FakeApiError)
+    monkeypatch.setitem(sys.modules, "anthropic", fake_package)
+    out = tmp_path / "verdicts.jsonl"
+    argv = [
+        "classify",
+        "--sessions",
+        str(tmp_path / "sessions.jsonl"),
+        "--llm",
+        "--limit",
+        "3",
+        "--max-spend",
+        "0.0001",
+        "--out",
+        str(out),
+        "--cache",
+        str(cache),
+    ]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert classify_sessions.main() == 1
+    found = {
+        json.loads(line)["event_id"]: json.loads(line) for line in out.read_text().splitlines()
+    }
+    assert found["evt_1"]["llm"] is None and found["evt_2"]["llm"] is None
+    assert found["evt_3"]["llm"]["label"] == "credential_guessing"
+    assert capsys.readouterr().err.count("could take it over") == 1

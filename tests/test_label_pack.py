@@ -1,10 +1,12 @@
 import csv
 import json
+import sys
 
 import pytest
 
 from backend.classify.session import evidence
 from backend.classify.taxonomy import KEYS
+from tools import make_label_pack
 from tools.make_label_pack import STRATA, allocate, build_pack, stratum, write_pack
 
 
@@ -88,3 +90,46 @@ def test_the_key_and_strata_files_let_the_sheet_be_scored_later(make_record, tmp
     assert sum(info["sampled"].values()) == 20
     assert info["sizes"]["commands"] == 5
     assert "credential_guessing" in (tmp_path / "labelling_guide.md").read_text(encoding="utf-8")
+
+
+def test_a_value_that_a_spreadsheet_would_run_as_a_formula_is_written_as_text(
+    make_record, tmp_path
+):
+    records = [
+        make_record(event_id="evt_000001", usernames=["=1+1"], login_attempts=1),
+        make_record(
+            event_id="evt_000002", usernames=["@SUM(A1)", "-2+3", "root"], login_attempts=1
+        ),
+    ]
+    write_pack(build_pack(records, 2, seed=1), tmp_path)
+    with (tmp_path / "label_sheet.csv").open(encoding="utf-8-sig", newline="") as handle:
+        cells = [cell for row in csv.reader(handle) for cell in row]
+    assert "'=1+1" in cells
+    assert "'@SUM(A1), -2+3, root" in cells or "'@SUM(A1), -2+3, root" in " ".join(cells)
+    assert not any(cell.startswith(("=", "@")) for cell in cells)
+
+
+def run_pack(monkeypatch, *args):
+    monkeypatch.setattr(sys, "argv", ["make_label_pack", *args])
+    return make_label_pack.main()
+
+
+def test_a_sample_too_small_or_a_missing_file_gets_a_message_not_a_traceback(
+    make_record, tmp_path, monkeypatch, capsys
+):
+    sessions = tmp_path / "sessions.jsonl"
+    records = population(make_record, {"download": 12, "commands": 12, "tunnelling": 12})
+    sessions.write_text("\n".join(r.model_dump_json() for r in records), encoding="utf-8")
+    assert (
+        run_pack(monkeypatch, "--sessions", str(sessions), "--out", str(tmp_path), "--size", "20")
+        == 1
+    )
+    assert "larger --size" in capsys.readouterr().err
+    assert (
+        run_pack(monkeypatch, "--sessions", str(tmp_path / "none.jsonl"), "--out", str(tmp_path))
+        == 1
+    )
+    assert "Could not build" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as stopped:
+        run_pack(monkeypatch, "--sessions", str(sessions), "--size", "0")
+    assert stopped.value.code == 2

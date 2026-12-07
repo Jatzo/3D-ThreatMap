@@ -168,3 +168,12 @@ def test_the_command_line_reports_a_missing_file_instead_of_a_traceback(
     monkeypatch.setattr(sys, "argv", argv)
     assert convert_cyberlab.main() == 1
     assert "Could not convert" in capsys.readouterr().err
+
+
+def test_the_feed_names_the_session_class_and_its_technique_not_the_colour_category():
+    events, _ = convert_sessions(SESSIONS)
+    ran = next(e for e in events if e.detail == "login as pi, then commands were run")
+    assert ran.label == "Commands after login" and ran.mitre.id == "T1059.004"
+    assert ran.attack_type == "ssh_bruteforce"
+    guessed = next(e for e in events if e.detail == "login attempt as jay")
+    assert guessed.label == "Credential guessing" and guessed.mitre.id == "T1110.001"

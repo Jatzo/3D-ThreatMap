@@ -6,13 +6,9 @@ first class in the taxonomy whose test is met wins, which is the tie-break in th
 
 from __future__ import annotations
 
-import re
-
 from ..models import Mitre, Verdict
-from .session import SessionRecord
+from .session import FETCH_COMMAND, WITHHELD_FETCH, SessionRecord
 from .taxonomy import BY_KEY
-
-FETCH_COMMAND = re.compile(r"\b(wget|curl|tftp|ftpget)\b", re.I)
 
 
 def count(number: int, noun: str) -> str:
@@ -28,10 +24,17 @@ def verdict_for(key: str, reasons: list[str], model: str | None = None) -> Verdi
     return Verdict(label=key, mitre=mitre, reasons=reasons, model=model)
 
 
+def _fetches(command: str) -> bool:
+    return command == WITHHELD_FETCH or bool(FETCH_COMMAND.search(command))
+
+
 def classify_rules(record: SessionRecord) -> Verdict:
-    if record.downloads or any(FETCH_COMMAND.search(command) for command in record.commands):
-        reasons = [f"{count(len(record.downloads), 'file download')} recorded"]
-        if any(FETCH_COMMAND.search(command) for command in record.commands):
+    fetching = any(_fetches(command) for command in record.commands)
+    if record.downloads or fetching:
+        reasons = []
+        if record.downloads:
+            reasons.append(f"{count(len(record.downloads), 'file download')} recorded")
+        if fetching:
             reasons.append("a command tries to fetch a file")
         return verdict_for("malware_delivery", reasons)
     if record.commands_total > 0:

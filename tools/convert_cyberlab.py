@@ -40,7 +40,7 @@ from backend.classify.session import (
     safe_text,
     safe_username,
 )
-from backend.classify.taxonomy import DISPLAY_TYPE
+from backend.classify.taxonomy import BY_KEY, DISPLAY_TYPE
 from backend.models import AttackEvent, Mitre, Source, Target
 
 DATASET = (
@@ -218,6 +218,13 @@ def convert_sessions(
         label = classify_rules(record).label
         username = _username(events)
         profile = ATTACK_TYPES[DISPLAY_TYPE[label]]
+        # The feed names the session's own class and technique. Only the colour is the page's.
+        chosen = BY_KEY[label]
+        mitre = (
+            Mitre(id=chosen.technique_id, name=chosen.technique_name)
+            if chosen.technique_id
+            else Mitre(id=profile.mitre_id, name=profile.mitre_name)
+        )
         sensor = _sensor(session_id, lat, lng)
         converted.append(
             AttackEvent(
@@ -225,13 +232,13 @@ def convert_sessions(
                 ts=begin,
                 original_ts=begin,
                 attack_type=DISPLAY_TYPE[label],
-                label=profile.label,
+                label=chosen.name,
                 severity=profile.severity,
                 port=ASSUMED_PORT,
                 service=profile.service,
                 detail=_detail(label, record, username),
                 username=username,
-                mitre=Mitre(id=profile.mitre_id, name=profile.mitre_name),
+                mitre=mitre,
                 src=Source(country=country, city=city, lat=lat, lng=lng),
                 dst=Target(name=sensor.name, lat=sensor.lat, lng=sensor.lng),
                 simulated=False,

@@ -140,7 +140,8 @@
 <footer id="foot">All events are synthetic. Source IPs come from the reserved 198.18.0.0/15 benchmarking range, so no real host is shown.</footer>
 <div id="nogl">Couldn't load the 3D globe library. Check your connection and reload.</div>
 
-<script src="https://cdn.jsdelivr.net/npm/globe.gl@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/globe.gl@2.46.2/dist/globe.gl.min.js"
+        integrity="sha256-LD5EXATRISFZEKiWiLlgkcinIHHBIqT4MAgaObY2yUw=" crossorigin="anonymous"></script>
 <script>
 (() => {
   'use strict';
@@ -221,8 +222,8 @@
 
   const world = Globe()($('globe'))
     .width(innerWidth).height(innerHeight)
-    .globeImageUrl('https://cdn.jsdelivr.net/npm/three-globe/example/img/earth-night.jpg')
-    .bumpImageUrl('https://cdn.jsdelivr.net/npm/three-globe/example/img/earth-topology.png')
+    .globeImageUrl('https://cdn.jsdelivr.net/npm/three-globe@2.45.7/example/img/earth-night.jpg')
+    .bumpImageUrl('https://cdn.jsdelivr.net/npm/three-globe@2.45.7/example/img/earth-topology.png')
     .backgroundColor('rgba(0,0,0,0)')
     .atmosphereColor('#27f0ff').atmosphereAltitude(0.2)
     .arcsData([]).arcStartLat('startLat').arcStartLng('startLng').arcEndLat('endLat').arcEndLng('endLng')
@@ -342,7 +343,7 @@
     const top = el('div', 'top');
     // Replayed events show when they happened in the original data, not when they were replayed.
     const when = ev.original_ts
-      ? new Date(ev.original_ts).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+      ? new Date(ev.original_ts).toLocaleString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) + ' UTC'
       : new Date(ev.ts).toLocaleTimeString([], { hour12: false });
     top.append(el('span', undefined, when), el('span', 'sev', `SEV ${ev.severity}`));
     item.append(
@@ -418,6 +419,10 @@
       original_ts: null,
     };
   }
+  function stopDemo() {
+    clearTimeout(demoTimer);
+    demoTimer = null;
+  }
   function startDemo() {
     if (demoTimer !== null) return;
     describeFeed({ simulated: true });
@@ -439,16 +444,17 @@
     rate: $('l-rate').textContent, foot: $('foot').textContent,
   };
   let lastReplayed = null;
+  function resetTotals() {
+    total = 0;
+    arrivals.length = 0;
+    byCountry.clear();
+    byType.clear();
+    $('feed').replaceChildren();
+  }
   function describeFeed(ev) {
     const replayed = ev.simulated === false;
     // Totals from the other kind of data must not carry over under the new wording.
-    if (lastReplayed !== null && replayed !== lastReplayed) {
-      total = 0;
-      arrivals.length = 0;
-      byCountry.clear();
-      byType.clear();
-      $('feed').replaceChildren();
-    }
+    if (lastReplayed !== null && replayed !== lastReplayed) resetTotals();
     lastReplayed = replayed;
     setMode(replayed ? 'REPLAYED PUBLIC DATA · SERVER' : 'SIMULATED FEED · SERVER');
     $('sub').textContent = replayed ? 'replayed attack telemetry' : SYNTHETIC_TEXT.sub;
@@ -465,6 +471,14 @@
   // ---------- Live mode: WebSocket to the FastAPI server, else fall back to demo ----------
   // How long to wait for a first event. backend/sources/replay.py keeps every gap shorter than this.
   const DEMO_FALLBACK_MS = 3500;
+  // After a failed connection the page keeps trying the server, waiting longer each time.
+  const RETRY_FIRST_MS = 3000, RETRY_MAX_MS = 30000;
+  let retryTimer = null, retryDelay = RETRY_FIRST_MS;
+  function scheduleRetry() {
+    if (retryTimer !== null) return;
+    retryTimer = setTimeout(() => { retryTimer = null; connect(); }, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
+  }
   function connect() {
     const staticHost = !location.host || location.protocol === 'file:' || location.protocol === 'blob:';
     if (params.has('demo') || staticHost) { startDemo(); return; }
@@ -472,18 +486,26 @@
     let ws;
     try {
       ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-    } catch (_) { startDemo(); return; }
+    } catch (_) { startDemo(); scheduleRetry(); return; }
     const timer = setTimeout(() => { if (!gotEvent) { ws.close(); startDemo(); } }, DEMO_FALLBACK_MS);
     ws.onmessage = (m) => {
       let ev;
       try { ev = JSON.parse(m.data); } catch (_) { return; /* ignore malformed frames */ }
-      if (!gotEvent) { gotEvent = true; clearTimeout(timer); describeFeed(ev); }
+      if (!gotEvent) {
+        gotEvent = true;
+        clearTimeout(timer);
+        retryDelay = RETRY_FIRST_MS;
+        // The server is back: leave the demo and drop its counts so they do not mix with real ones.
+        if (demoTimer !== null) { stopDemo(); resetTotals(); }
+        describeFeed(ev);
+      }
       onEvent(ev);
     };
     ws.onclose = () => {
       clearTimeout(timer);
-      if (!gotEvent) startDemo();
-      else { setMode('RECONNECTING…'); setTimeout(connect, 3000); }
+      if (gotEvent) setMode('RECONNECTING…');
+      else startDemo();
+      scheduleRetry();
     };
     ws.onerror = () => { /* onclose handles recovery */ };
   }

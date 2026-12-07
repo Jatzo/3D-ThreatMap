@@ -27,6 +27,8 @@ DEFAULT_MODEL = "claude-opus-5-5"
 MAX_TOKENS = 2000
 DEFAULT_MAX_SPEND = 5.0  # dollars
 NOTE_LIMIT = 400
+# Answers that mean the model cannot be used at all: a refused key, no permission, no such model.
+ACCESS_STATUS_CODES = (401, 403, 404)
 # Dollars per million tokens, (input, output), from the Anthropic price list on 17 October 2026.
 PRICES: dict[str, tuple[float, float]] = {
     "claude-opus-5-5": (4.0, 20.0),
@@ -64,6 +66,10 @@ OUTPUT_CONFIG = {"effort": "low", "format": {"type": "json_schema", "schema": AN
 
 class SpendCapReached(RuntimeError):
     """The next call could take the total spend over the cap, so the run stops here."""
+
+
+class ModelAccessError(RuntimeError):
+    """The model cannot be called at all (no key, a refused key or an unknown model)."""
 
 
 def render_prompt(record: SessionRecord) -> str:
@@ -105,14 +111,17 @@ class LlmClassifier:
         self.spent = 0.0
         self.calls = 0
         self.cache_hits = 0
+        # True when the file ends in a line cut short, so the next entry starts on a new line.
+        self._cut_line = False
         if cache_path and cache_path.exists():
-            with cache_path.open(encoding="utf-8") as handle:
-                for line in handle:
-                    try:
-                        entry = json.loads(line)
-                        self._cache[entry["key"]] = Verdict.model_validate(entry["verdict"])
-                    except (ValueError, KeyError):
-                        continue  # a line cut short by an interrupted run
+            raw = cache_path.read_text(encoding="utf-8")
+            self._cut_line = bool(raw) and not raw.endswith("\n")
+            for line in raw.splitlines():
+                try:
+                    entry = json.loads(line)
+                    self._cache[entry["key"]] = Verdict.model_validate(entry["verdict"])
+                except (ValueError, KeyError):
+                    continue  # a line cut short by an interrupted run
 
     def _key(self, record: SessionRecord) -> str:
         # The prompt and answer format are in the key, so editing either never reuses old answers.
@@ -122,8 +131,13 @@ class LlmClassifier:
 
     def estimate(self, records: list[SessionRecord]) -> tuple[int, float]:
         """How many calls the records need and the most they can cost, without calling anything."""
-        todo = [r for r in records if self._key(r) not in self._cache]
-        return len(todo), sum(worst_case_cost(render_prompt(r), self._model) for r in todo)
+        todo: dict[str, SessionRecord] = {}
+        for record in records:
+            key = self._key(record)
+            if key not in self._cache:
+                todo.setdefault(key, record)
+        worst = sum(worst_case_cost(render_prompt(r), self._model) for r in todo.values())
+        return len(todo), worst
 
     def _abstain(self, why: str) -> Verdict:
         return Verdict(label=ABSTAIN, model=self._model, note=why)
@@ -165,8 +179,19 @@ class LlmClassifier:
                 output_config=OUTPUT_CONFIG,
             )
         except errors as error:
+            if getattr(error, "status_code", None) in ACCESS_STATUS_CODES:
+                raise ModelAccessError(
+                    f"The model refused the request ({type(error).__name__}: {error}). "
+                    "Check ANTHROPIC_API_KEY and the model name, then try again."
+                ) from error
             # Not cached: the failure may be temporary, so a later run should try again.
             return self._abstain(f"the API call failed ({type(error).__name__})")
+        except TypeError as error:
+            if "authentication" not in str(error):
+                raise
+            raise ModelAccessError(
+                f"{error} Set ANTHROPIC_API_KEY in your shell, then try again."
+            ) from error
         self.calls += 1
         usage = response.usage
         price_in, price_out = PRICES[self._model]
@@ -177,5 +202,6 @@ class LlmClassifier:
             self._cache_path.parent.mkdir(parents=True, exist_ok=True)
             entry = {"key": key, "verdict": verdict.model_dump(mode="json")}
             with self._cache_path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(entry) + "\n")
+                handle.write(("\n" if self._cut_line else "") + json.dumps(entry) + "\n")
+            self._cut_line = False
         return verdict

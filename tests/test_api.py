@@ -145,3 +145,15 @@ def test_replay_without_a_file_stops_the_server_at_start_up(monkeypatch):
     monkeypatch.delenv("TM_REPLAY_FILE", raising=False)
     with pytest.raises(ValueError, match="TM_REPLAY_FILE"):
         create_app()
+
+
+def test_the_globe_script_and_textures_are_pinned_and_the_script_has_an_integrity_hash():
+    html = INDEX.read_text(encoding="utf-8")
+    script = re.search(
+        r'<script src="([^"]+)"\s+integrity="(sha256-[A-Za-z0-9+/=]+)"\s+crossorigin="anonymous">',
+        html,
+    )
+    assert script, "the Globe.gl script needs an integrity hash and crossorigin"
+    assert re.search(r"globe\.gl@\d+\.\d+\.\d+/dist/globe\.gl\.min\.js$", script.group(1))
+    textures = re.findall(r"cdn\.jsdelivr\.net/npm/three-globe[^/']*/example", html)
+    assert textures and all(re.search(r"three-globe@\d+\.\d+\.\d+/", t + "/") for t in textures)

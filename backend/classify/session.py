@@ -22,10 +22,24 @@ USERNAME_LIMIT = 32
 CLIENT_LIMIT = 64
 
 WITHHELD = "[command withheld: may contain a credential]"
+# The same, for a command that also runs a fetch tool. The rules still need to see the fetch.
+WITHHELD_FETCH = "[command withheld: may contain a credential, and it fetches a file]"
+# A fetch tool where a command name sits: first, after ; & | ( $( or a backtick, after sh -c or
+# eval and a quote, and behind sudo, busybox, nohup, env settings, timeout or a path.
+# "which curl", "echo wget" and "curl-config" do not match. The path prefix is not repeated: a
+# repeated "anything then slash" takes exponential time on a command made of slashes, and the
+# text comes from an attacker.
+FETCH_COMMAND = re.compile(
+    r"(?:^|[;&|(`]\s*|\$\(\s*|(?<!\w)(?:-c|eval)\s+[\"']\s*)"
+    r"(?:(?:sudo|busybox|nohup|env\s+\S+=\S+|timeout\s+\d+)\s+)*"
+    r"(?:\S*/)?"
+    r"(?:wget|curl|tftp|ftpget)(?![\w.-])",
+    re.I,
+)
 # Words that tend to sit next to a password, "echo user:secret" which feeds chpasswd, and the
 # password options of curl.
 _CREDENTIAL = re.compile(
-    r"passwd|password|sshpass|secret|token|\becho\s+['\"]?\w+:\S+|\bcurl\b[^;|&]*\s(?:-u|--user)\b",
+    r"(?<![/\w])passwd|chpasswd|password|sshpass|secret|token|\becho\s+['\"]?\w+:\S+|\bcurl\b[^;|&]*\s(?:-u|--user)\b",
     re.I,
 )
 # user:password@ inside a URL, which wget and curl accept.
@@ -62,10 +76,15 @@ def safe_text(value: object, limit: int = TEXT_LIMIT) -> str | None:
 
 
 def safe_command(value: object) -> str | None:
+    if isinstance(value, str):
+        # A newline separates commands, and printable() would turn it into a plain space.
+        value = value.replace("\r\n", "\n").replace("\n", " ; ")
     text = printable(value)
     if text is None:
         return None
-    return WITHHELD if _CREDENTIAL.search(text) else safe_text(text)
+    if _CREDENTIAL.search(text):
+        return WITHHELD_FETCH if FETCH_COMMAND.search(text[:TEXT_LIMIT]) else WITHHELD
+    return safe_text(text)
 
 
 def safe_username(value: object) -> str | None:

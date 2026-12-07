@@ -102,5 +102,8 @@ def guide_text() -> str:
         "Write the class key in the `label` column. Leave `label` empty for a session you cannot",
         "judge, and say why in `notes`. Passwords are not shown. URLs and addresses are written",
         "with brackets, like `hxxp://203[.]0[.]113[.]9/x`, so they cannot be clicked by mistake.",
+        "A value that starts with an apostrophe had one added, so a spreadsheet shows it as text.",
+        "A command shown as [command withheld ...] may hold a credential. If it says it fetches a",
+        "file, it also runs wget, curl, tftp or ftpget.",
     ]
     return "\n".join(lines) + "\n"

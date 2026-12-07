@@ -21,13 +21,22 @@ import argparse
 import csv
 import json
 import random
+import sys
 from pathlib import Path
 
 from backend.classify.session import SessionRecord, evidence, read_records
 from backend.classify.taxonomy import guide_text
+from tools import positive_int
 
 STRATA = ("download", "commands", "tunnelling", "login_only", "connect_only")
 TAKE_WHOLE_UP_TO = 12
+# A spreadsheet runs a cell that starts with one of these as a formula.
+FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
+
+
+def spreadsheet_safe(cell: str) -> str:
+    """A cell that starts like a formula gets an apostrophe in front, so it shows as text."""
+    return "'" + cell if cell.startswith(FORMULA_STARTS) else cell
 
 
 def stratum(record: SessionRecord) -> str:
@@ -48,7 +57,9 @@ def allocate(sizes: dict[str, int], total: int) -> dict[str, int]:
     whole = {name: n for name, n in sizes.items() if 0 < n <= TAKE_WHOLE_UP_TO}
     left = total - sum(whole.values())
     if left < 0:
-        raise ValueError("The small strata alone are bigger than the sample size.")
+        raise ValueError(
+            "The small strata alone are bigger than the sample size. Use a larger --size."
+        )
     taken = dict(whole)
     big = sorted((name for name, n in sizes.items() if n > TAKE_WHOLE_UP_TO), key=sizes.get)
     for position, name in enumerate(big):
@@ -77,7 +88,8 @@ def write_pack(pack: dict, out: Path) -> None:
         writer = csv.writer(handle)
         writer.writerow(["sheet_id", *columns, "label", "notes"])
         for number, (_, record) in enumerate(chosen, start=1):
-            writer.writerow([f"S{number:02d}", *evidence(record).values(), "", ""])
+            cells = [spreadsheet_safe(value) for value in evidence(record).values()]
+            writer.writerow([f"S{number:02d}", *cells, "", ""])
     with (out / "label_key.csv").open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(["sheet_id", "event_id", "stratum"])
@@ -92,11 +104,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--sessions", type=Path, required=True)
     parser.add_argument("--out", type=Path, default=Path("local"))
-    parser.add_argument("--size", type=int, default=50)
+    parser.add_argument("--size", type=positive_int, default=50)
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args()
-    pack = build_pack(read_records(args.sessions), args.size, args.seed)
-    write_pack(pack, args.out)
+    try:
+        pack = build_pack(read_records(args.sessions), args.size, args.seed)
+        write_pack(pack, args.out)
+    except (OSError, ValueError) as error:
+        print(f"Could not build the labelling pack: {error}", file=sys.stderr)
+        return 1
     print(f"Strata sizes: {pack['sizes']}. Sampled: {pack['sampled']}. Files are in {args.out}/.")
     return 0
 

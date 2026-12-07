@@ -22,10 +22,18 @@ import json
 import sys
 from pathlib import Path
 
-from backend.classify.llm import DEFAULT_MAX_SPEND, DEFAULT_MODEL, LlmClassifier, SpendCapReached
+from backend.classify.llm import (
+    DEFAULT_MAX_SPEND,
+    DEFAULT_MODEL,
+    PRICES,
+    LlmClassifier,
+    ModelAccessError,
+    SpendCapReached,
+)
 from backend.classify.rules import classify_rules
 from backend.classify.session import SessionRecord, read_records
 from backend.models import Analysis, AttackEvent
+from tools import positive_int, positive_number
 
 
 def select(
@@ -40,6 +48,8 @@ def select(
 
 def enrich(replay: Path, destination: Path, verdicts: dict[str, dict]) -> int:
     """Copy a replay file, adding the verdicts (never the model's note) to the events they cover."""
+    if replay.resolve() == destination.resolve():
+        raise ValueError("--enriched-out must be a different file from --enrich-replay.")
     done = 0
     with replay.open(encoding="utf-8") as source, destination.open("w", encoding="utf-8") as out:
         for line in source:
@@ -67,11 +77,13 @@ def main() -> int:
     parser.add_argument("--sessions", type=Path, required=True)
     parser.add_argument("--out", type=Path, default=Path("local/verdicts.jsonl"))
     parser.add_argument("--key", type=Path, help="run the model only on the sessions in this key")
-    parser.add_argument("--limit", type=int, help="run the model only on the first N sessions")
-    parser.add_argument("--llm", action="store_true", help="also ask the model (spends money)")
-    parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument(
-        "--max-spend", type=float, default=DEFAULT_MAX_SPEND, help="dollars, a hard cap"
+        "--limit", type=positive_int, help="run the model only on the first N sessions"
+    )
+    parser.add_argument("--llm", action="store_true", help="also ask the model (spends money)")
+    parser.add_argument("--model", default=DEFAULT_MODEL, choices=list(PRICES))
+    parser.add_argument(
+        "--max-spend", type=positive_number, default=DEFAULT_MAX_SPEND, help="dollars, a hard cap"
     )
     parser.add_argument("--cache", type=Path, default=Path("local/llm_cache.jsonl"))
     parser.add_argument("--dry-run", action="store_true", help="print the cost bound and stop")
@@ -79,6 +91,11 @@ def main() -> int:
     parser.add_argument("--enriched-out", type=Path)
     args = parser.parse_args()
 
+    if bool(args.enrich_replay) != bool(args.enriched_out):
+        print(
+            "--enrich-replay and --enriched-out go together: give both or neither.", file=sys.stderr
+        )
+        return 1
     if args.llm and not (args.key or args.limit):
         print("Choose which sessions the model sees, with --key or --limit.", file=sys.stderr)
         return 1
@@ -89,12 +106,14 @@ def main() -> int:
         print(f"Cannot read the sessions or the key: {error}", file=sys.stderr)
         return 1
     verdicts = {r.event_id: {"rules": classify_rules(r), "llm": None} for r in records}
+    exit_code = 0
 
     if args.llm or args.dry_run:
         classifier = LlmClassifier(None, args.model, args.max_spend, args.cache)
         calls, worst = classifier.estimate(chosen)
         print(
-            f"{len(chosen)} sessions selected, {calls} need a call (the rest are cached). "
+            f"{len(chosen)} sessions selected, {calls} need a call "
+            "(repeats and answered sessions are free). "
             f"Worst case ${worst:.2f} at list price for {args.model}; cap ${args.max_spend:.2f}."
         )
         if args.dry_run:
@@ -112,11 +131,20 @@ def main() -> int:
             print("Install the package first: pip install -r requirements-ai.txt", file=sys.stderr)
             return 1
         classifier = LlmClassifier(client, args.model, args.max_spend, args.cache)
+        capped = False
         try:
             for record in chosen:
-                verdicts[record.event_id]["llm"] = classifier.classify(record)
-        except SpendCapReached as stop:
-            print(stop, file=sys.stderr)
+                try:
+                    verdicts[record.event_id]["llm"] = classifier.classify(record)
+                except SpendCapReached as stop:
+                    # Sessions the cache can answer are still served, so say it once and go on.
+                    if not capped:
+                        print(stop, file=sys.stderr)
+                    capped = True
+                    exit_code = 1
+        except ModelAccessError as stop:
+            print(f"Stopping: {stop}", file=sys.stderr)
+            exit_code = 1
         print(
             f"Calls: {classifier.calls}. Cache hits: {classifier.cache_hits}. "
             f"Spent: ${classifier.spent:.2f}."
@@ -138,9 +166,13 @@ def main() -> int:
     print(f"Wrote {len(verdicts)} verdicts to {args.out}.")
 
     if args.enrich_replay and args.enriched_out:
-        done = enrich(args.enrich_replay, args.enriched_out, verdicts)
+        try:
+            done = enrich(args.enrich_replay, args.enriched_out, verdicts)
+        except (OSError, ValueError) as error:
+            print(f"Cannot enrich the replay file: {error}", file=sys.stderr)
+            return 1
         print(f"Added analysis to {done} events in {args.enriched_out}.")
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":

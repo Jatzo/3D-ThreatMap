@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -6,6 +7,13 @@ from backend.classify.session import SessionRecord
 from backend.simulator import AttackSimulator
 
 START = datetime(2019, 5, 18, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def no_server_settings(monkeypatch):
+    """A TM_ setting left in the shell must not change what the tests build."""
+    for name in [name for name in os.environ if name.startswith("TM_")]:
+        monkeypatch.delenv(name)
 
 
 @pytest.fixture
