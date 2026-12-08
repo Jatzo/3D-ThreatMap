@@ -232,7 +232,7 @@ Not verified:
 - Accuracy was measured on 50 sessions of one day against labels that follow the guide and that no independent analyst wrote or checked, so the figures are not independent evidence that either classifier is right.
 - Only one day of the dataset was tried. Other days, and the two Cowrie versions the dataset spans, may differ. The Cowrie message formats the converter reads come from that one day.
 - The classes, their order and their severities are my reading of the data. The dataset's city lookups were not checked for accuracy.
-- The browser tests passed in GitHub Actions for v7, on the Chrome the runner already has. The Node data check and the replay legend test have only run on this machine so far: the workflow relies on the Node the runner image carries and has not run them yet. The pinned `anthropic` version in `requirements-ai.txt` has not been installed by CI either.
+- The browser tests, the Node data check and the replay legend test passed in GitHub Actions for v9, on the Chrome and Node the runner image already has. One page test (going back to a returning server) timed out in the v8 run on Python 3.10 because its wait was too short for the page's retry back-off, and its wait is now longer. The pinned `anthropic` version in `requirements-ai.txt` has not been installed by CI.
 - Opening `index.html` straight from disk (`file://`), Firefox, Safari and real phones.
 - Frame rate. The embedded browser used for testing ran at about 20 frames a second, so feed items faded in slowly there.
 - The Globe.gl script is pinned to 2.46.2 with an integrity hash. The two earth textures are pinned by version (`three-globe@2.45.7`) but a texture cannot carry a hash, and the fonts load unpinned from Google Fonts.

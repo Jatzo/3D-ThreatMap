@@ -124,7 +124,10 @@ def test_the_page_goes_back_to_the_server_when_it_returns_and_drops_the_demo_cou
     page.wait_for_function("Number(document.getElementById('k-total').textContent) >= 8")
     second = start_server(port, TM_RATE=0.5)
     try:
-        wait_for_mode(page, "SIMULATED FEED · SERVER", timeout=40_000)
+        # The page waits 3, 6, 12, 24 then 30 seconds between tries, and gives up on a connection
+        # that sends nothing for 3.5 s, which a server at this rate does about 1 time in 6.
+        # 90 s covers several such misses in a row.
+        wait_for_mode(page, "SIMULATED FEED · SERVER", timeout=90_000)
         # The counter redraws every 0.7 s: wait until it shows the server's count, not the demo's.
         page.wait_for_function(
             "Number(document.getElementById('k-total').textContent) < 8", timeout=5_000
