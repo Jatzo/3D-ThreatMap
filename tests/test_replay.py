@@ -133,3 +133,12 @@ def test_a_time_with_no_time_zone_is_refused(write_replay):
 def test_a_speed_of_zero_is_refused(write_replay):
     with pytest.raises(ReplayFileError, match="speed"):
         ReplaySource(write_replay([0, 1]), speed=0)
+
+
+def test_an_unknown_session_class_is_refused_with_its_line_number(write_replay):
+    path = write_replay([0, 1])
+    lines = path.read_text(encoding="utf-8").splitlines()
+    second = json.loads(lines[1]) | {"session_class": "port_forwarding"}
+    path.write_text(lines[0] + "\n" + json.dumps(second) + "\n", encoding="utf-8")
+    with pytest.raises(ReplayFileError, match="Line 2.*unknown session class"):
+        ReplaySource(path)

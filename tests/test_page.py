@@ -151,12 +151,14 @@ def test_replayed_events_use_the_replay_wording_and_original_times_in_utc(page, 
         stop_server(server)
 
 
-RECORD_LABELS = """
+RECORD_CLASSES = """
 window.__delivered = [];
 const NativeWebSocket = window.WebSocket;
 window.WebSocket = function (...args) {
   const socket = new NativeWebSocket(...args);
-  socket.addEventListener('message', (m) => window.__delivered.push(JSON.parse(m.data).label));
+  socket.addEventListener('message', (m) => {
+    window.__delivered.push(JSON.parse(m.data).session_class);
+  });
   return socket;
 };
 """
@@ -174,22 +176,20 @@ LEGEND = """() => ({
 })"""
 
 
-def test_a_replay_legend_counts_session_classes_by_the_name_the_feed_shows(page, tmp_path):
+def test_a_replay_legend_counts_session_classes_by_their_key_not_the_text_in_the_feed(
+    page, tmp_path
+):
     simulator = AttackSimulator(seed=5)
-    # The last label is an attack type name, as in a replay file made before the classes existed.
-    labels = [
-        BY_KEY["credential_guessing"].name,
-        BY_KEY["scan_probe"].name,
-        BY_KEY["malware_delivery"].name,
-        BY_KEY["credential_guessing"].name,
-        "SSH brute force",
-    ]
+    # The last event has no key, as in a replay file made before the key was written. The
+    # others carry feed text that matches no class name, so only the key can place them.
+    classes = ["credential_guessing", "scan_probe", "malware_delivery", "credential_guessing", None]
     lines = []
-    for number, label in enumerate(labels, start=1):
+    for number, key in enumerate(classes, start=1):
         event = simulator.next_event()
         update = {
             "id": f"evt_{number:06d}",
-            "label": label,
+            "label": "Renamed on purpose" if key else "SSH brute force",
+            "session_class": key,
             "original_ts": event.ts,
             "source": "replay",
             "simulated": False,
@@ -202,14 +202,14 @@ def test_a_replay_legend_counts_session_classes_by_the_name_the_feed_shows(page,
     port = free_port()
     server = start_server(port, TM_SOURCE="replay", TM_REPLAY_FILE=replay, TM_REPLAY_SPEED=1000)
     try:
-        # The page joins a replay that is already running, so the labels it is sent are recorded
-        # as they arrive and the legend is checked against those.
-        page.add_init_script(RECORD_LABELS)
+        # The page joins a replay that is already running, so the class keys it is sent are
+        # recorded as they arrive and the legend is checked against those.
+        page.add_init_script(RECORD_CLASSES)
         page.goto(f"http://127.0.0.1:{port}/")
         wait_for_mode(page, "REPLAYED PUBLIC DATA")
         # The file repeats, so wait for more than one pass. The counter and the legend are redrawn
         # together every 0.7 s while messages keep arriving, so the counter says how many of the
-        # recorded labels the legend has counted.
+        # recorded keys the legend has counted.
         page.wait_for_function("Number(document.getElementById('k-total').textContent) >= 8")
         seen = page.evaluate(LEGEND)
     finally:
@@ -218,12 +218,15 @@ def test_a_replay_legend_counts_session_classes_by_the_name_the_feed_shows(page,
     counted = seen["delivered"][: seen["total"]]
     assert len(counted) == seen["total"]
     wanted = Counter(counted)
-    assert set(wanted) <= set(labels)
-    names = [c.name for c in BY_KEY.values() if c.key != "other"]
-    assert [row["name"] for row in seen["rows"]] == [*names, "Older file, no class"]
+    assert set(wanted) <= set(classes)
+    shown = [c for c in BY_KEY.values() if c.key != "other"]
+    assert [row["name"] for row in seen["rows"]] == [
+        *(c.name for c in shown),
+        "Older file, no class",
+    ]
     counts = {row["name"]: row["count"] for row in seen["rows"]}
-    assert {name: counts[name] for name in names} == {name: wanted[name] for name in names}
-    assert counts["Older file, no class"] == wanted["SSH brute force"]
+    assert {c.name: counts[c.name] for c in shown} == {c.name: wanted[c.key] for c in shown}
+    assert counts["Older file, no class"] == wanted[None]
     colours = {row["name"]: row["colour"] for row in seen["rows"]}
     assert colours["Malware delivery"] == seen["colours"]["malware_dropper"]
     assert colours["Scan or probe"] == seen["colours"]["port_scan"]

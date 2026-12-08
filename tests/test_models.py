@@ -33,3 +33,18 @@ def test_a_source_does_not_need_an_address():
     data = an_event()
     data["src"]["ip"] = None
     assert AttackEvent.model_validate(data).src.ip is None
+
+
+def test_a_session_class_is_accepted_only_for_a_known_class_on_an_event_from_a_dataset():
+    real = an_event() | {"simulated": False, "dataset": "Some dataset"}
+    kept = AttackEvent.model_validate(real | {"session_class": "scan_probe"})
+    assert kept.session_class == "scan_probe"
+    for unknown in ("port_forwarding", "abstain", ""):
+        with pytest.raises(ValidationError, match="unknown session class"):
+            AttackEvent.model_validate(real | {"session_class": unknown})
+    with pytest.raises(ValidationError, match="only an event from a dataset"):
+        AttackEvent.model_validate(an_event() | {"session_class": "scan_probe"})
+
+
+def test_an_event_with_no_session_class_still_loads():
+    assert AttackEvent.model_validate(an_event()).session_class is None

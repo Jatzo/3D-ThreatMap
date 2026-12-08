@@ -47,15 +47,34 @@ def select(
 
 
 def enrich(replay: Path, destination: Path, verdicts: dict[str, dict]) -> int:
-    """Copy a replay file, adding the verdicts (never the model's note) to the events they cover."""
+    """Copy a replay file, adding the verdicts (never the model's note) to the events they cover.
+
+    Everything is read and checked before the destination is opened, so a refusal leaves no
+    enriched file. A person may correct an event to "other", which the rules never give, so that
+    class is not compared.
+    """
     if replay.resolve() == destination.resolve():
         raise ValueError("--enriched-out must be a different file from --enrich-replay.")
+    with replay.open(encoding="utf-8") as source:
+        events = [AttackEvent.model_validate_json(line) for line in source if line.strip()]
+    # The feed shows the class written when the file was converted, and the panel shows the verdict
+    # made now. If the rules changed since, or the sessions are from another day, they disagree.
+    differ = sum(
+        1
+        for event in events
+        if event.session_class not in (None, "other")
+        and event.id in verdicts
+        and verdicts[event.id]["rules"].label != event.session_class
+    )
+    if differ:
+        raise ValueError(
+            f"{differ} of {len(events)} events have a class the rules do not give now. Convert "
+            "the day file again with tools/convert_cyberlab.py and run this again. If the "
+            "sessions file is from another day, use the one that matches the replay file."
+        )
     done = 0
-    with replay.open(encoding="utf-8") as source, destination.open("w", encoding="utf-8") as out:
-        for line in source:
-            if not line.strip():
-                continue
-            event = AttackEvent.model_validate_json(line)
+    with destination.open("w", encoding="utf-8") as out:
+        for event in events:
             found = verdicts.get(event.id)
             if found:
                 llm = found.get("llm")

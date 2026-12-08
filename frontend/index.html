@@ -323,7 +323,7 @@ const ThreatMapData = (() => {
   const startedAt = Date.now();
   const arrivals = [];
   // Maps, not plain objects: country and attack type names come from the data source.
-  const byCountry = new Map(), byType = new Map(), byLabel = new Map();
+  const byCountry = new Map(), byType = new Map(), byClass = new Map();
   let total = 0;
   // true once the server sends real replayed data, false for simulated data, null before any event.
   let lastReplayed = null;
@@ -359,15 +359,15 @@ const ThreatMapData = (() => {
     };
     $('types-title').textContent = lastReplayed ? 'Session classes' : 'Attack types';
     if (lastReplayed) {
-      // A replayed event's label is the name of its session class. The rules never give "other", so it
+      // A replayed event carries the key of its session class. The rules never give "other", so it
       // gets a row only when a file carries one.
       let named = 0;
       for (const [key, type] of Object.entries(CLASS_TYPE)) {
-        const n = byLabel.get(CLASS_NAMES[key]) || 0;
+        const n = byClass.get(key) || 0;
         named += n;
         if (key !== 'other' || n > 0) addRow(CATALOG[type].color, CLASS_NAMES[key], n);
       }
-      // A replay file made before the classes existed carries attack type names as labels.
+      // An event with no class key comes from a replay file made before the key was written.
       if (total > named) addRow(FALLBACK.color, 'Older file, no class', total - named);
     } else {
       for (const [key, c] of Object.entries(CATALOG)) addRow(c.color, c.label, byType.get(key) || 0);
@@ -451,7 +451,9 @@ const ThreatMapData = (() => {
     arrivals.push(Date.now());
     byCountry.set(ev.src.country, (byCountry.get(ev.src.country) || 0) + 1);
     byType.set(ev.attack_type, (byType.get(ev.attack_type) || 0) + 1);
-    byLabel.set(ev.label, (byLabel.get(ev.label) || 0) + 1);
+    if (typeof ev.session_class === 'string') {
+      byClass.set(ev.session_class, (byClass.get(ev.session_class) || 0) + 1);
+    }
     addTicker(ev, c);
   }
 
@@ -488,7 +490,7 @@ const ThreatMapData = (() => {
     arrivals.length = 0;
     byCountry.clear();
     byType.clear();
-    byLabel.clear();
+    byClass.clear();
     $('feed').replaceChildren();
   }
   function describeFeed(ev) {

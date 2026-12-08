@@ -51,6 +51,8 @@ DATASET = (
 MAX_UNZIPPED_BYTES = 500_000_000
 # The dataset does not record the port, and Cowrie is normally reached on the SSH port.
 ASSUMED_PORT = 22
+# The dataset records neither the port nor the protocol, so the service is assumed to match it.
+ASSUMED_SERVICE = "ssh"
 
 LOGIN_EVENTS = {"cowrie.login.success", "cowrie.login.failed"}
 COMMAND_EVENTS = {"cowrie.command.success", "cowrie.command.failed"}
@@ -218,7 +220,7 @@ def convert_sessions(
         label = classify_rules(record).label
         username = _username(events)
         profile = ATTACK_TYPES[DISPLAY_TYPE[label]]
-        # The feed names the session's own class and technique. Only the colour is the page's.
+        # The feed names the session's own class, technique and severity. Only the colour is shared.
         chosen = BY_KEY[label]
         mitre = (
             Mitre(id=chosen.technique_id, name=chosen.technique_name)
@@ -233,9 +235,9 @@ def convert_sessions(
                 original_ts=begin,
                 attack_type=DISPLAY_TYPE[label],
                 label=chosen.name,
-                severity=profile.severity,
+                severity=chosen.severity,
                 port=ASSUMED_PORT,
-                service=profile.service,
+                service=ASSUMED_SERVICE,
                 detail=_detail(label, record, username),
                 username=username,
                 mitre=mitre,
@@ -244,6 +246,7 @@ def convert_sessions(
                 simulated=False,
                 source="replay",
                 dataset=DATASET,
+                session_class=label,
             )
         )
         if records is not None:

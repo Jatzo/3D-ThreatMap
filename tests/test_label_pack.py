@@ -60,7 +60,10 @@ def test_the_same_seed_picks_the_same_sessions(make_record):
     first = build_pack(records, 30, seed=7)
     again = build_pack(records, 30, seed=7)
     other = build_pack(records, 30, seed=8)
-    ids = lambda pack: [r.event_id for _, r in pack["chosen"]]  # noqa: E731
+
+    def ids(pack):
+        return [r.event_id for _, r in pack["chosen"]]
+
     assert ids(first) == ids(again)
     assert ids(first) != ids(other)
     assert len(ids(first)) == 30

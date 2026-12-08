@@ -5,6 +5,7 @@ import sys
 import pytest
 
 from backend.classify.session import read_records
+from backend.classify.taxonomy import BY_KEY
 from backend.sources import ReplaySource
 from tools import convert_cyberlab
 from tools.convert_cyberlab import ConversionError, convert, convert_sessions, unzipped_size
@@ -177,3 +178,14 @@ def test_the_feed_names_the_session_class_and_its_technique_not_the_colour_categ
     assert ran.attack_type == "ssh_bruteforce"
     guessed = next(e for e in events if e.detail == "login attempt as jay")
     assert guessed.label == "Credential guessing" and guessed.mitre.id == "T1110.001"
+
+
+def test_every_session_event_has_its_class_key_severity_and_the_assumed_service():
+    events, _ = convert_sessions(SESSIONS)
+    assert events
+    for event in events:
+        assert event.session_class in BY_KEY
+        assert event.label == BY_KEY[event.session_class].name
+        assert event.severity == BY_KEY[event.session_class].severity
+        assert (event.port, event.service) == (22, "ssh")
+        assert event.dataset is not None and event.simulated is False

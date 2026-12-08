@@ -27,7 +27,7 @@ What a real session was doing. The classes are in a fixed order and the first on
 _Avoid_: attack type (that is the simulator's word), label, category
 
 **Colour category**:
-The attack type whose colour an event made from a session borrows, because the page has no colours of its own for session classes. It says nothing about what the session did.
+The attack type whose colour an event made from a session borrows, because the page has no colours of its own for session classes. It sets the colour and nothing else: it says nothing about what the session did.
 _Avoid_: attack type (for an event made from a session)
 
 **Verdict**:

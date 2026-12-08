@@ -450,3 +450,93 @@ def test_after_the_cap_stops_new_calls_the_cached_sessions_are_still_answered(
     assert found["evt_1"]["llm"] is None and found["evt_2"]["llm"] is None
     assert found["evt_3"]["llm"]["label"] == "credential_guessing"
     assert capsys.readouterr().err.count("could take it over") == 1
+
+
+def keyed_replay(write_replay, classes):
+    """A replay file whose events carry these session class keys, in order."""
+    path = write_replay(list(range(len(classes))))
+    events = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    lines = [
+        json.dumps(event | {"session_class": key})
+        for event, key in zip(events, classes, strict=True)
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def enrich_argv(tmp_path, sessions, replay, enriched):
+    return [
+        "classify",
+        "--sessions",
+        str(sessions),
+        "--out",
+        str(tmp_path / "verdicts.jsonl"),
+        "--enrich-replay",
+        str(replay),
+        "--enriched-out",
+        str(enriched),
+    ]
+
+
+def numbered_sessions(path, make_record, count):
+    """Sessions evt_000001 and on, with 0, 1, 2 ... login attempts: scan, then guessing."""
+    records = [
+        make_record(event_id=f"evt_{n:06d}", login_attempts=n - 1) for n in range(1, count + 1)
+    ]
+    path.write_text("\n".join(r.model_dump_json() for r in records), encoding="utf-8")
+    return path
+
+
+def test_enrich_keeps_the_class_key_when_the_rules_still_agree_with_it(
+    make_record, write_replay, tmp_path, monkeypatch
+):
+    sessions = numbered_sessions(tmp_path / "sessions.jsonl", make_record, 3)
+    replay = keyed_replay(
+        write_replay, ["scan_probe", "credential_guessing", "credential_guessing"]
+    )
+    enriched = tmp_path / "enriched.jsonl"
+    monkeypatch.setattr(sys, "argv", enrich_argv(tmp_path, sessions, replay, enriched))
+    assert classify_sessions.main() == 0
+    events = [AttackEvent.model_validate_json(line) for line in enriched.read_text().splitlines()]
+    assert [e.session_class for e in events] == [
+        "scan_probe",
+        "credential_guessing",
+        "credential_guessing",
+    ]
+    assert all(e.analysis is not None for e in events)
+
+
+def test_enrich_stops_and_writes_nothing_when_a_stored_class_differs_from_the_rules(
+    make_record, write_replay, tmp_path, monkeypatch, capsys
+):
+    sessions = numbered_sessions(tmp_path / "sessions.jsonl", make_record, 3)
+    replay = keyed_replay(write_replay, ["malware_delivery", "credential_guessing", "scan_probe"])
+    enriched = tmp_path / "enriched.jsonl"
+    monkeypatch.setattr(sys, "argv", enrich_argv(tmp_path, sessions, replay, enriched))
+    assert classify_sessions.main() == 1
+    message = capsys.readouterr().err
+    assert "2 of 3 events" in message and "Convert the day file again" in message
+    assert not enriched.exists()
+
+
+def test_enrich_skips_an_event_with_no_session_record_instead_of_failing(
+    make_record, write_replay, tmp_path, monkeypatch
+):
+    sessions = numbered_sessions(tmp_path / "sessions.jsonl", make_record, 1)
+    replay = keyed_replay(write_replay, ["scan_probe", "malware_delivery", "malware_delivery"])
+    enriched = tmp_path / "enriched.jsonl"
+    monkeypatch.setattr(sys, "argv", enrich_argv(tmp_path, sessions, replay, enriched))
+    assert classify_sessions.main() == 0
+    events = [AttackEvent.model_validate_json(line) for line in enriched.read_text().splitlines()]
+    assert [e.analysis is not None for e in events] == [True, False, False]
+
+
+def test_enrich_does_not_compare_a_class_a_person_corrected_to_other(
+    make_record, write_replay, tmp_path, monkeypatch
+):
+    sessions = numbered_sessions(tmp_path / "sessions.jsonl", make_record, 3)
+    replay = keyed_replay(write_replay, ["other", "credential_guessing", "credential_guessing"])
+    enriched = tmp_path / "enriched.jsonl"
+    monkeypatch.setattr(sys, "argv", enrich_argv(tmp_path, sessions, replay, enriched))
+    assert classify_sessions.main() == 0
+    assert enriched.exists()

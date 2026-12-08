@@ -24,6 +24,8 @@ class SessionClass:
     technique_id: str | None
     technique_name: str | None
     meaning: str
+    # 1 to 5, my own judgement of how serious the behaviour is. It is not measured.
+    severity: int
 
 
 CLASSES: tuple[SessionClass, ...] = (
@@ -34,6 +36,7 @@ CLASSES: tuple[SessionClass, ...] = (
         "Ingress Tool Transfer",
         "A file was downloaded in the session, or a command tries to fetch one "
         "(wget, curl, tftp, ftpget).",
+        5,
     ),
     SessionClass(
         "post_login_commands",
@@ -41,6 +44,7 @@ CLASSES: tuple[SessionClass, ...] = (
         "T1059.004",
         "Unix Shell",
         "A login worked and commands were run, with no file download or fetch command.",
+        4,
     ),
     SessionClass(
         "proxy_tunnelling",
@@ -49,6 +53,7 @@ CLASSES: tuple[SessionClass, ...] = (
         "Protocol Tunneling",
         "The session asked the honeypot to forward network connections (SSH port forwarding), "
         "with none of the behaviour above.",
+        3,
     ),
     SessionClass(
         "credential_guessing",
@@ -56,6 +61,7 @@ CLASSES: tuple[SessionClass, ...] = (
         "T1110.001",
         "Password Guessing",
         "One or more logins were tried, with none of the behaviour above.",
+        2,
     ),
     SessionClass(
         "scan_probe",
@@ -63,6 +69,7 @@ CLASSES: tuple[SessionClass, ...] = (
         "T1046",
         "Network Service Discovery",
         "A connection with no login attempt and no port forwarding.",
+        1,
     ),
     SessionClass(
         "other",
@@ -70,6 +77,7 @@ CLASSES: tuple[SessionClass, ...] = (
         None,
         None,
         "None of the above fits. Rules never give this; a person or the model may.",
+        1,
     ),
 )
 

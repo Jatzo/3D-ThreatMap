@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from backend.catalog import ATTACK_TYPES, SENSORS, SOURCES
-from backend.classify.taxonomy import ABSTAIN, ABSTAIN_NAME, CLASSES, DISPLAY_TYPE
+from backend.classify.taxonomy import ABSTAIN, ABSTAIN_NAME, CLASSES, DISPLAY_TYPE, KEYS
 from backend.models import AttackEvent
 
 INDEX = Path(__file__).resolve().parent.parent / "frontend" / "index.html"
@@ -118,6 +118,8 @@ def test_each_session_class_borrows_the_same_colour_category_as_the_backend_give
     page = page_data()
     # The legend lists the classes in this order, so the order is part of the match.
     assert list(page["classType"].items()) == list(DISPLAY_TYPE.items())
+    # Every key a converted event can carry has a colour on the page.
+    assert list(page["classType"]) == list(KEYS)
     assert set(page["classType"].values()) <= set(page["catalog"])
 
 

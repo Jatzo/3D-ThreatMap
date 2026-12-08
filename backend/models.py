@@ -89,6 +89,8 @@ class AttackEvent(BaseModel):
     original_ts: datetime | None = None
     # What the classifiers made of the session behind this event, when that has been run.
     analysis: Analysis | None = None
+    # The key of the session class, for an event made from a real session. Simulated ones have none.
+    session_class: str | None = None
 
     @model_validator(mode="after")
     def _check_consistency(self) -> AttackEvent:
@@ -96,4 +98,9 @@ class AttackEvent(BaseModel):
             raise ValueError(f"unknown attack_type {self.attack_type!r}")
         if self.dataset is not None and self.simulated:
             raise ValueError("an event from a dataset cannot be marked simulated")
+        if self.session_class is not None:
+            if self.session_class not in KEYS:
+                raise ValueError(f"unknown session class {self.session_class!r}")
+            if self.dataset is None:
+                raise ValueError("only an event from a dataset has a session class")
         return self
