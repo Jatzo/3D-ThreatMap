@@ -57,7 +57,7 @@ What the converter does, one event per session:
 
 - Kept: when the session began, the city and country the dataset placed the source in, and the username tried (up to 32 printable characters).
 - Never written to the replay file: passwords, commands, file URLs, and the dataset's hashed source addresses and sensor names.
-- The colour category on the page comes from the session's class (see [Classifying sessions](#classifying-sessions)). The feed's label and ATT&CK technique are the session class's own (for example Commands after login, T1059.004). The detail line comes from a fixed template, not from raw data.
+- The colour category on the page comes from the session's class (see [Classifying sessions](#classifying-sessions)). The feed's label and ATT&CK technique are the session class's own (for example Commands after login, T1059.004). The detail line comes from a fixed template, not from raw data. In replay mode the legend lists the five classes the rules can give, in the order that settles a tie (with Other added if a file has any), and counts by the class name the feed shows. Three of the classes share the SSH colour. A replay file made before the classes existed has attack type names as labels, so the legend counts those under "Older file, no class"; convert the day file again to get classes.
 - Port is set to 22 because the dataset does not record it.
 - The target of each arc is one of the fictional sensors in `backend/catalog.py`, because the dataset does not say where its honeypots were. The footer says so.
 - Sessions with no location (308 of 7,465 on the day tested) are dropped.
@@ -189,9 +189,9 @@ ruff format --check .
 pytest -q
 ```
 
-There are 156 tests. They cover the simulator (valid events, the same seed giving the same attack type, city, target and port, the reserved IP range, arc geometry), the event schema, the replay source (pauses, long and negative gaps, laps, bad and missing files), the converter (what it keeps, what it never outputs, the size limit), the session records (no passwords, credential-looking commands withheld, URLs written with brackets, limits), the rules, the labelling pack (stratification, whole small strata, a sheet with no classifier output), the evaluation arithmetic against hand counts, the model classifier against a stand-in client (answer handling, refusals, caching, the spend cap, injection markers), the API and WebSocket stream in both modes, the server's handling of a stalled client, a dead event source and bad settings, the page in Chrome (fallback, going back to a returning server, the analysis panel, UTC times and a phone screen), and a few text checks on the page: every backend `attack_type` key and session class appears as text in `frontend/index.html`, the page never uses `innerHTML`, and the replay badge exists. The frontend check does not compare labels, weights, ports or MITRE data, so the two catalogues can still drift apart. If you change `backend/catalog.py`, change the catalogue in `frontend/index.html` by hand.
+There are 165 tests. They cover the simulator (valid events, the same seed giving the same attack type, city, target and port, the reserved IP range, arc geometry), the event schema, the replay source (pauses, long and negative gaps, laps, bad and missing files), the converter (what it keeps, what it never outputs, the size limit), the session records (no passwords, credential-looking commands withheld, URLs written with brackets, limits), the rules, the labelling pack (stratification, whole small strata, a sheet with no classifier output), the evaluation arithmetic against hand counts, the model classifier against a stand-in client (answer handling, refusals, caching, the spend cap, injection markers), the API and WebSocket stream in both modes, the server's handling of a stalled client, a dead event source and bad settings, the page in Chrome (fallback, going back to a returning server, the analysis panel, UTC times and a phone screen), the replay legend, a check that the page's own copy of the backend's data matches it, and a few text checks on the page (it never uses `innerHTML`, and the replay badge exists). The page keeps that copy so it works on static hosting. It is one `<script id="threat-map-data">` block in `frontend/index.html`. The check runs the block in Node and compares every attack type field, source place, sensor, session class name and class colour category with the backend, then validates 500 of its demo events against the event schema. If you change `backend/catalog.py` or `backend/classify/taxonomy.py`, edit that block by hand and the test names each difference.
 
-The 6 tests in `tests/test_page.py` drive the page in the Chrome that is installed (set `TM_BROWSER_CHANNEL=msedge` to use Edge) and need a network, because the page loads Globe.gl from a CDN. A `TM_` setting left in your shell does not change the tests.
+The data check in `tests/test_page_data.py` needs Node (18 or newer) on your path and fails, rather than skips, if it is missing. The 7 tests in `tests/test_page.py` drive the page in the Chrome that is installed (set `TM_BROWSER_CHANNEL=msedge` to use Edge) and need a network, because the page loads Globe.gl from a CDN. A `TM_` setting left in your shell does not change the tests.
 
 ## What is real, simulated and unverified
 
@@ -229,7 +229,7 @@ Not verified:
 - Accuracy was measured on 50 sessions of one day against labels that follow the guide and that no independent analyst wrote or checked, so the figures are not independent evidence that either classifier is right.
 - Only one day of the dataset was tried. Other days, and the two Cowrie versions the dataset spans, may differ. The Cowrie message formats the converter reads come from that one day.
 - The classes and their order are my reading of the data. The dataset's city lookups were not checked for accuracy.
-- The browser tests have run only on this machine, in Chrome. Their first run in GitHub Actions is untested: the workflow relies on the Chrome the runner already has. The versions in the requirements files are the ones the last green CI run installed, except `playwright` and `anthropic`, which CI has not installed.
+- The browser tests passed in GitHub Actions for v7, on the Chrome the runner already has. The Node data check and the replay legend test have only run on this machine so far: the workflow relies on the Node the runner image carries and has not run them yet. The pinned `anthropic` version in `requirements-ai.txt` has not been installed by CI either.
 - Opening `index.html` straight from disk (`file://`), Firefox, Safari and real phones.
 - Frame rate. The embedded browser used for testing ran at about 20 frames a second, so feed items faded in slowly there.
 - The Globe.gl script is pinned to 2.46.2 with an integrity hash. The two earth textures are pinned by version (`three-globe@2.45.7`) but a texture cannot carry a hash, and the fonts load unpinned from Google Fonts.
@@ -240,10 +240,11 @@ Not verified:
 backend/    catalog.py (reference data) · models.py · simulator.py · main.py
             sources/ (event source interface, simulator source, replay source)
             classify/ (taxonomy, session records, rules, model classifier)
-frontend/   index.html (UI + in-browser demo simulator)
+frontend/   index.html (UI, the page's copy of the data, in-browser demo simulator)
 tools/      convert_cyberlab.py · make_label_pack.py · classify_sessions.py · evaluate.py
 tests/      unit, API and browser tests; fixtures/ holds a synthetic replay file
 .github/    CI workflow (ruff check, ruff format --check, pytest)
+GLOSSARY.md the words I use for events, sessions, attack types and session classes
 ```
 
 `requirements.txt` runs the server, `requirements-dev.txt` adds the tests, ruff and Playwright (for the page tests), and `requirements-ai.txt` adds the `anthropic` package for the model classifier only. All three pin exact versions.

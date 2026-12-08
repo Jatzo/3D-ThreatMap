@@ -2,7 +2,8 @@
 
 Everything here is illustrative. Source weights are loosely inspired by the broad
 geographic spread public honeypot reports tend to show; they are not measurements.
-If you change the attack types, keep frontend/index.html in sync (a test checks it).
+If you change the attack types, sources or sensors, change the copy in the data block of
+frontend/index.html by hand. tests/test_page_data.py compares every value and names each difference.
 """
 
 from __future__ import annotations

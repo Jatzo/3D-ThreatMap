@@ -7,7 +7,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.catalog import ATTACK_TYPES
-from backend.classify.taxonomy import ABSTAIN, KEYS
 from backend.main import create_app
 from backend.models import AttackEvent
 from backend.sources import ReplaySource
@@ -57,21 +56,13 @@ def test_index_is_served():
         assert "THREAT" in res.text
 
 
-def test_frontend_knows_every_backend_attack_type():
-    html = INDEX.read_text(encoding="utf-8")
-    for key in ATTACK_TYPES:
-        assert f"{key}:" in html, f"frontend catalog is missing {key}"
-
-
 def test_frontend_builds_the_page_without_innerhtml():
     html = INDEX.read_text(encoding="utf-8")
     assert not re.search(r"\.(innerHTML|outerHTML)\b|insertAdjacentHTML|document\.write", html)
 
 
-def test_frontend_knows_every_session_class_and_shows_the_analysis_as_text():
+def test_frontend_shows_the_analysis_as_text():
     html = INDEX.read_text(encoding="utf-8")
-    for key in (*KEYS, ABSTAIN):
-        assert f"{key}:" in html, f"frontend is missing the session class {key}"
     assert "Session analysis" in html
     assert "note" not in html.split("function showDetail")[1].split("function addTicker")[0]
 

@@ -13,6 +13,8 @@ from dataclasses import dataclass
 # A verdict that is not a class: the model declined, ran out of room or gave an unusable answer.
 # It is counted in the evaluation as a miss and is kept apart from "other".
 ABSTAIN = "abstain"
+# What the page calls it.
+ABSTAIN_NAME = "No answer"
 
 
 @dataclass(frozen=True)

@@ -11,10 +11,12 @@ import subprocess
 import sys
 import time
 import urllib.request
+from collections import Counter
 from pathlib import Path
 
 import pytest
 
+from backend.classify.taxonomy import BY_KEY
 from backend.models import Analysis, Verdict
 from backend.simulator import AttackSimulator
 
@@ -103,7 +105,7 @@ def test_the_page_names_the_simulator_server_and_fills_the_feed(page):
 
 def test_the_page_falls_back_to_its_own_demo_when_the_server_is_silent(page):
     port = free_port()
-    server = start_server(port, TM_RATE=0.01)
+    server = start_server(port, TM_RATE=0.0001)
     try:
         page.goto(f"http://127.0.0.1:{port}/")
         wait_for_mode(page, "SIMULATED FEED · BROWSER", timeout=10_000)
@@ -147,6 +149,85 @@ def test_replayed_events_use_the_replay_wording_and_original_times_in_utc(page, 
         assert "Test dataset" in page.locator("#foot").inner_text()
     finally:
         stop_server(server)
+
+
+RECORD_LABELS = """
+window.__delivered = [];
+const NativeWebSocket = window.WebSocket;
+window.WebSocket = function (...args) {
+  const socket = new NativeWebSocket(...args);
+  socket.addEventListener('message', (m) => window.__delivered.push(JSON.parse(m.data).label));
+  return socket;
+};
+"""
+
+LEGEND = """() => ({
+  title: document.getElementById('types-title').textContent,
+  total: Number(document.getElementById('k-total').textContent.replace(/,/g, '')),
+  rows: [...document.querySelectorAll('#types .legend')].map((row) => ({
+    name: row.querySelector('.nm').textContent,
+    count: Number(row.querySelector('.ct').textContent),
+    colour: row.style.getPropertyValue('--c'),
+  })),
+  delivered: window.__delivered,
+  colours: Object.fromEntries(Object.entries(ThreatMapData.CATALOG).map(([k, v]) => [k, v.color])),
+})"""
+
+
+def test_a_replay_legend_counts_session_classes_by_the_name_the_feed_shows(page, tmp_path):
+    simulator = AttackSimulator(seed=5)
+    # The last label is an attack type name, as in a replay file made before the classes existed.
+    labels = [
+        BY_KEY["credential_guessing"].name,
+        BY_KEY["scan_probe"].name,
+        BY_KEY["malware_delivery"].name,
+        BY_KEY["credential_guessing"].name,
+        "SSH brute force",
+    ]
+    lines = []
+    for number, label in enumerate(labels, start=1):
+        event = simulator.next_event()
+        update = {
+            "id": f"evt_{number:06d}",
+            "label": label,
+            "original_ts": event.ts,
+            "source": "replay",
+            "simulated": False,
+            "dataset": "Test dataset",
+            "src": event.src.model_copy(update={"ip": None}),
+        }
+        lines.append(event.model_copy(update=update).model_dump_json())
+    replay = tmp_path / "classes.jsonl"
+    replay.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    port = free_port()
+    server = start_server(port, TM_SOURCE="replay", TM_REPLAY_FILE=replay, TM_REPLAY_SPEED=1000)
+    try:
+        # The page joins a replay that is already running, so the labels it is sent are recorded
+        # as they arrive and the legend is checked against those.
+        page.add_init_script(RECORD_LABELS)
+        page.goto(f"http://127.0.0.1:{port}/")
+        wait_for_mode(page, "REPLAYED PUBLIC DATA")
+        # The file repeats, so wait for more than one pass. The counter and the legend are redrawn
+        # together every 0.7 s while messages keep arriving, so the counter says how many of the
+        # recorded labels the legend has counted.
+        page.wait_for_function("Number(document.getElementById('k-total').textContent) >= 8")
+        seen = page.evaluate(LEGEND)
+    finally:
+        stop_server(server)
+    assert seen["title"] == "Session classes"
+    counted = seen["delivered"][: seen["total"]]
+    assert len(counted) == seen["total"]
+    wanted = Counter(counted)
+    assert set(wanted) <= set(labels)
+    names = [c.name for c in BY_KEY.values() if c.key != "other"]
+    assert [row["name"] for row in seen["rows"]] == [*names, "Older file, no class"]
+    counts = {row["name"]: row["count"] for row in seen["rows"]}
+    assert {name: counts[name] for name in names} == {name: wanted[name] for name in names}
+    assert counts["Older file, no class"] == wanted["SSH brute force"]
+    colours = {row["name"]: row["colour"] for row in seen["rows"]}
+    assert colours["Malware delivery"] == seen["colours"]["malware_dropper"]
+    assert colours["Scan or probe"] == seen["colours"]["port_scan"]
+    assert colours["Credential guessing"] == seen["colours"]["ssh_bruteforce"]
 
 
 def write_analysed_replay(path):
